@@ -5,7 +5,8 @@ Principe, "negatif virtuel" : l'image affichee est ramenee a la densite d'une
 pellicule, le grain est ajoute la, couche par couche, puis on revient a
 l'affichage. Le grain ne se pose pas sur l'image : il la module.
   - force selon le ton : granularite publiee par le fabricant (rms, ouverture
-    ronde de 48 um), voir FILMS ;
+    ronde de 48 um), voir FILMS. Une exception : "Blender Super 35", relevee
+    couleur par couleur sur le grain natif de Blender ;
   - taille : en micrometres sur la pellicule. Le bruit est tire par pixel avec
     la variance que la pellicule a sur la surface de ce pixel, puis flou de
     somme 1 : meme aspect quelle que soit la definition, sans correction ;
@@ -18,8 +19,9 @@ part de gros grain selon le ton, melange des couleurs (chroma).
 """
 
 import math
+import os
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -47,14 +49,14 @@ _VISION3_500T = (
 )
 _E_GREY = 2.45                             # exposition du gris 18 % sur cette echelle
 
-# Grain "Super 35 mm" regle a 0,6 dans la scene Blender d'ENSO, mesure sur 9 gris
-# en 3072 x 1728 (2026-12-29) : rms de la luminance en niveaux sur 255, et ecart
-# de couleur des canaux rapporte a cette luminance. _ENSO_GAIN : recale sur deux
-# images du film (orange et bleue), ou Blender en met un peu plus que sur les gris.
-_ENSO_GAIN = 1.08
-_ENSO = ((8, 20, 40, 70, 110, 160, 210, 240),
-         (1.395, 1.576, 1.736, 2.050, 2.298, 2.073, 0.942, 0.345),
-         (0.501, 0.494, 0.323, 0.245, 0.228, 0.135, 0.124, 0.124))
+# Grain natif de Blender, mesure couleur par couleur (film_grain_blender.csv).
+_BLENDER_LEVELS = (0, 8, 20, 40, 70, 110, 160, 210, 255)
+_BLENDER_GAIN = 1.075                      # recale sur deux images rendues avec ce grain (orange et bleue)
+_BLENDER_PITCH = 24.89 * 1000 / 3072       # um par pixel a la mesure
+_BLENDER_COMMON = ((0.87, 7.83), (0.13, 3.63))     # (part de la variance, rayon en um) du dessin commun aux trois canaux
+_BLENDER_OWN = ((0.65, 6.74), (0.35, 3.29))        # idem, dessin propre a chaque canal
+_BLENDER_MAX = 0.5                         # plafond, en logit : canal presque noir, ou Blender ecrete
+_CUBE = 65
 
 
 @dataclass(frozen=True)
@@ -66,10 +68,49 @@ class Layer:
 
 @dataclass(frozen=True)
 class Film:
+    """Pellicule decrite couche par couche."""
     width: float          # largeur du cadre, mm
     layers: tuple         # 3 couches (rouge, vert, bleu), ou 1 (noir et blanc)
-    chroma: np.ndarray = field(default_factory=lambda: np.zeros(LEVELS))   # part de couleur a color = 1
-    shared: bool = False  # vrai : un meme dessin de grain, dose dans chaque canal selon son propre ton
+    chroma: float = 0.0   # part de couleur a color = 1
+
+    def grain(self, x, pitch, color, gen):
+        """Ecart en logit de la lumiere, [H, W, 3 ou 1]. pitch : um de pellicule par pixel."""
+        h, w = x.shape[:2]
+        planes = []
+        for i, layer in enumerate(self.layers):
+            v = _luma(x) if len(self.layers) == 1 else x[..., i]
+            idx = (v.clamp(0, 1) * (LEVELS - 1)).round().long()
+            coarse = _to(layer.coarse, x)[idx]
+            g = (1 - coarse).sqrt_() * _noise(h, w, layer.radius[0] / pitch, gen, x.device)
+            g += coarse.sqrt_() * _noise(h, w, layer.radius[1] / pitch, gen, x.device)
+            planes.append(g.mul_(_to(layer.amp, x)[idx]).div_(pitch))
+        g = torch.stack(planes, -1)
+        if g.shape[-1] == 1:
+            return g                                                            # noir et blanc : le meme grain sur les trois canaux
+        y = _luma(g)[..., None]
+        return y + (g - y) * (self.chroma * color)                              # color ne change pas la luminance du grain
+
+
+@dataclass(frozen=True)
+class Measured:
+    """Grain releve sur un rendu : un dessin commun aux trois canaux et un dessin propre a chacun, doses selon la couleur."""
+    width: float
+    cube: np.ndarray      # [65, 65, 65, 6] : rms affiche (0-1), commun puis propre
+    place: np.ndarray     # valeur affichee -> rang dans le cube
+    slope: np.ndarray     # valeur affichee par unite de logit
+
+    def grain(self, x, pitch, color, gen):
+        h, w = x.shape[:2]
+        idx = (x * (LEVELS - 1)).round().long()
+        r, g, b = _to(self.place, x, torch.long)[idx].unbind(-1)
+        amp = (_to(self.cube, x)[r, g, b] / _to(self.slope, x)[idx].repeat(1, 1, 2)).clamp_(max=_BLENDER_MAX)
+
+        def draw(mix):
+            return sum(math.sqrt(part) * _BLENDER_PITCH / _kernel_energy(radius / _BLENDER_PITCH) / pitch
+                       * _noise(h, w, radius / pitch, gen, x.device) for part, radius in mix)
+
+        own = torch.stack([draw(_BLENDER_OWN) for _ in range(3)], -1)
+        return (amp[..., :3] * draw(_BLENDER_COMMON)[..., None] + amp[..., 3:] * own * color)
 
 
 def _scales():
@@ -90,7 +131,7 @@ def _vision3_500t():
         coarse = 0.15 + 0.7 / (1 + np.exp((e - 2.1) / 0.35))                     # couche rapide : ombres surtout
         layers.append(Layer(np.interp(e, _E, np.array(sigma) / 10000) * SLOPE / gamma * APERTURE,
                             coarse, (3.6 * scale, 7.2 * scale)))
-    return Film(24.89, tuple(layers), np.full(LEVELS, 0.35))
+    return Film(24.89, tuple(layers), 0.35)
 
 
 def _tri_x_400():
@@ -109,20 +150,24 @@ def _velvia_100():
     d = -np.log10(np.maximum(lin, 1e-4))
     amp = 0.008 * np.minimum(np.sqrt(d), 1.3) / _LUMA_RMS * math.log(10) / np.maximum(1 - lin, 0.02) * APERTURE
     return Film(36.0, tuple(Layer(amp, np.full(LEVELS, 0.25), (3.2 * k, 6.0 * k)) for k in (1.05, 1.0, 1.25)),
-                np.full(LEVELS, 0.35))
+                0.35)
 
 
-def _enso():
+def _blender_super35():
     v, lin, _ = _scales()
-    tones, rms, tint = (np.array(x, dtype=float) for x in _ENSO)
-    x = np.clip(v * 255, tones[0], tones[-1])
-    slope = np.interp(x / 255, v, np.gradient(v, lin) * lin * (1 - lin))         # valeur affichee par unite de logit
-    pitch = 24.89 * 1000 / 3072                                                 # um par pixel a la mesure
-    radius, coarse = (3.63, 7.83), 0.87
-    seen = math.sqrt((1 - coarse) * _kernel_energy(radius[0] / pitch) ** 2 + coarse * _kernel_energy(radius[1] / pitch) ** 2)
-    amp = _ENSO_GAIN * np.interp(x, tones, rms) / 255 / slope / seen / _LUMA_RMS * pitch
-    return Film(24.89, tuple(Layer(amp, np.full(LEVELS, coarse), radius) for _ in LUMA),
-                np.interp(x, tones, tint) / 1.262, shared=True)                 # 1,262 : ecart de couleur de trois couches independantes
+    data = np.loadtxt(os.path.join(os.path.dirname(__file__), "film_grain_blender.csv"), delimiter=",")
+    cube = data.reshape(9, 9, 9, 6) / 100 / 255 * _BLENDER_GAIN
+    grid = np.linspace(0, 8, _CUBE)
+    low = np.minimum(grid.astype(int), 7)
+    t = grid - low
+    for axis in range(3):                                                       # trilineaire, une dimension a la fois
+        shape = [1] * 4
+        shape[axis] = _CUBE
+        k = t.reshape(shape)
+        cube = np.take(cube, low, axis) * (1 - k) + np.take(cube, low + 1, axis) * k
+    rank = np.interp(v * 255, _BLENDER_LEVELS, np.arange(9))
+    slope = np.maximum(np.gradient(v, lin) * lin * (1 - lin), 1 / 255)
+    return Measured(24.89, cube.astype(np.float32), np.round(rank * (_CUBE - 1) / 8).astype(np.int64), slope)
 
 
 # --- noyaux ---------------------------------------------------------------------
@@ -163,7 +208,7 @@ FILMS = {
     "Kodak Vision3 500T": _vision3_500t,
     "Kodak Tri-X 400": _tri_x_400,
     "Fuji Velvia 100": _velvia_100,
-    "ENSO Super 35": _enso,
+    "Blender Super 35": _blender_super35,
 }
 
 
@@ -189,36 +234,19 @@ def equivalent_width(w, h):
     return math.hypot(w, h) * 16 / math.hypot(16, 9)
 
 
-def grain_frame(x, name, strength=0.5, size=1.0, color=1.0, gen=None):
+def _to(a, x, dtype=torch.float32):
+    return torch.as_tensor(a, dtype=dtype, device=x.device)
+
+
+def _luma(x):
+    return x[..., 0] * LUMA[0] + x[..., 1] * LUMA[1] + x[..., 2] * LUMA[2]
+
+
+def grain_frame(x, name, strength=1.0, size=1.0, color=1.0, gen=None):
     """x : [H, W, 3], float32, 0-1. Rend une image de meme taille."""
     f = film(name)
     h, w = x.shape[:2]
-    pitch = f.width * 1000 / size / equivalent_width(w, h)                       # um de pellicule par pixel
-    luma = torch.tensor(LUMA, device=x.device, dtype=x.dtype)
-
-    def table(a, idx):
-        return torch.as_tensor(np.asarray(a), dtype=torch.float32, device=x.device)[idx]
-
-    y_idx = ((x * luma).sum(-1).clamp(0, 1) * (LEVELS - 1)).round_().long()
-    amps, noises = [], []
-    for i, layer in enumerate(f.layers):
-        idx = y_idx if len(f.layers) == 1 else (x[..., i] * (LEVELS - 1)).round().long()
-        coarse = table(layer.coarse, idx)
-        g = (1 - coarse).sqrt_() * _noise(h, w, layer.radius[0] / pitch, gen, x.device)
-        g += coarse.sqrt_() * _noise(h, w, layer.radius[1] / pitch, gen, x.device)
-        amps.append(table(layer.amp, idx) / pitch)
-        noises.append(g)
-    g, amp = torch.stack(noises, -1), torch.stack(amps, -1)
-    if g.shape[-1] == 1:
-        g = g * amp                                                             # noir et blanc : le meme grain sur les trois canaux
-    else:
-        # color ne change que l'ecart a la luminance du grain, pas sa force visible
-        if not f.shared:
-            g = g * amp
-        y = (g * luma).sum(-1, keepdim=True)
-        g = y + (g - y) * (table(f.chroma, y_idx)[..., None] * color)
-        if f.shared:
-            g = g * amp
+    g = f.grain(x, f.width * 1000 / size / equivalent_width(w, h), color, gen)
     e = torch.exp(g.mul_(strength))
     lin = torch.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
     lin = lin * e / (1 + lin * (e - 1))                                         # logit(lin) + g, sans passer par le logit
@@ -235,7 +263,7 @@ def frame_seed(seed, index, frame):
 
 
 @torch.no_grad()
-def add_grain(image, name, strength=0.5, size=1.0, color=1.0, seed=0, device=None, on_frame=None):
+def add_grain(image, name, strength=1.0, size=1.0, color=1.0, seed=0, device=None, on_frame=None):
     """
     image : [N, H, W, C], 0-1. Une image a la fois sur `device` ; seul le lot de
     sortie est alloue en entier. L'alpha eventuel passe tel quel.

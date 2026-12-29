@@ -2,7 +2,7 @@
 
 Nodes for outpainting, inpainting and **multi-region** (SAM3 or hand-drawn) editing in ComfyUI, with one promise: **zero pixel shift and zero colour drift on everything that is not regenerated** — plus a **📏 Resolution Panel** that shows, live, how the image is scaled, padded and cropped, a frame-exact **🎞️ Video Compare**, a **🎥 Film Grain**, and ready-to-run example workflows (Flux 3 Klein, Qwen Image 2.1, Nano Banana), plus a Nano Banana workflow that runs on **ComfyUI Cloud** with nothing installed.
 
-> **Unreleased —** New **🎥 Film Grain**: film grain for images and video from published film data (Kodak Vision3 500T, Tri-X 400, Fuji Velvia 100) or the ENSO Blender setting — new grain on every frame, same look at any resolution, one frame in memory at a time.
+> **1.9.0 —** New **🎥 Film Grain**: film grain for images and video from published film data (Kodak Vision3 500T, Tri-X 400, Fuji Velvia 100), or matching Blender's own Film Grain (Super 35 mm) — new grain on every frame, same look at any resolution, one frame in memory at a time. Nothing changes in the other nodes.
 >
 > **1.8.0 —** New **📏 Resolution Panel**: set the sizing of the chain and see it to scale, live, before running (legacy canvas and Nodes 2.0). New **🎞️ Video Compare**: two clips (VIDEO or IMAGE batch) side by side, wipe, difference, toggle, frame-exact play / step, lossless full-resolution frames on pause. New example workflows (Flux 3 Klein, Qwen Image 2.1, Nano Banana) wired to the panel, with a **MASKED LATENT** test switch; the older examples are removed, except the ComfyCloud Nano Banana workflow. **🧩 BBox Multiple Assembler** / **👁 Region Preview**: `feather` now fades **outward** from the mask — the mask stays at 100 % up to its edge, and `mask_adjust = −feather` touches nothing outside the drawn stroke. **📐 Aioli Mask BBox** (key `AioliMaskBBoxV2` unchanged, no longer displayed "V2"): no more grey fringe at the image border when the crop has bands and is resized, and the mask stays full up to the image border. Batches > 1 are processed image by image (only the first image came out before). Rounding instead of truncation before every Lanczos resize (a −0.5 level bias in pasted zones is gone). Assembler 2–6× faster. Legacy nodes render bit-identically to 1.7.1. **Visible changes on existing workflows:** the feather (now outward), the image border when the crop has bands, ≤ 1 level from rounding. MIT licence file added; tests in `tests/`.
 
@@ -475,7 +475,7 @@ your upscale (VIDEO / IMAGE) → B ─┘
 
 ## 🎥 Film Grain
 
-Film grain for **images and video**, set by what film makers publish rather than by eye. Use it **last, after the upscale** (an upscaler takes grain for a defect).
+Film grain for **images and video**, set by what film manufacturers publish rather than by eye. Use it **last, after the upscale** (an upscaler takes grain for a defect).
 
 - **New grain on every frame**, like film: each frame is another piece of emulsion. Same seed + same clip = same result (on the same kind of device: CPU and GPU draw different numbers).
 - **Same look at any resolution.** Grain size is in micrometres on the film, not in pixels: a clip rendered in HD or in 4K shows the same grain on screen. Portrait and square images use the frame of the same diagonal.
@@ -486,9 +486,9 @@ Film grain for **images and video**, set by what film makers publish rather than
 |-----------|------|-------------|
 | image | IMAGE | Image or video frames (sRGB, as everywhere in ComfyUI) |
 | film | dropdown | See below |
-| strength | FLOAT | `0` = untouched · `1` = the real film (ENSO: the Blender setting) · up to `3`. Default `0.5` |
+| strength | FLOAT | `0` = untouched · `1` = the real film (Blender Super 35: same grain as Blender) · up to `3`. Default `1` |
 | size | FLOAT | `1` = the film's own format. `2` on Vision3 ≈ Super 16. Default `1` |
-| color | FLOAT | `0` = grey grain · `1` = natural · `2` = more coloured. Does not change the visible strength. Default `1` |
+| color | FLOAT | `0` = grey grain · `1` = natural · `2` = more coloured. Hardly changes the visible strength. Default `1` |
 | seed | INT | Another run of grain, same look |
 
 **Output:** `image`.
@@ -499,17 +499,17 @@ Film grain for **images and video**, set by what film makers publish rather than
 | Kodak Vision3 500T | Cinema negative, Super 35 | Granularity and density curves of the three layers (Kodak H-1-5219t) | 4.6 |
 | Kodak Tri-X 400 | Classic black-and-white, 24 × 36 mm. Grey grain: the image keeps its colours | rms granularity 17 at density 1, contrast index 0.56 (Kodak F-4017) | 8.8 |
 | Fuji Velvia 100 | Very fine slide film, 24 × 36 mm | rms granularity 8 (Fujifilm AF3-202E) | 2.0 |
-| ENSO Super 35 | The grain set in the ENSO Blender scene: soft, almost grey | Measured on the Blender render (9 greys, 2 frames) | 2.5 |
+| Blender Super 35 | Blender's own Film Grain, *Super 35 mm* preset at 0.6: soft, almost grey | Measured on Blender renders (729 colours, ACES 1.3 view) | 2.3 |
 
 \* Luminance rms on a mid grey (110 / 255), 3072 px wide, in levels out of 255.
 
-**In motion** grain looks much stronger than on a still, because it changes 24 or 25 times a second. For video, start around `0.3`–`0.6`. **Export** in ProRes or at a high bitrate: H.264 at an ordinary bitrate wipes out fine grain and freezes what is left of it from one frame to the next.
+**In motion** grain looks much stronger than on a still, because it changes 24 or 25 times a second. For a calmer video, try `0.5`, or Blender Super 35: at the same setting it changes about half as much from frame to frame as Vision3. **Export** in ProRes or at a high bitrate: H.264 at an ordinary bitrate wipes out fine grain and freezes what is left of it from one frame to the next.
 
-**How it works** — the displayed image is taken back to the density of a film, grain is added there layer by layer, then the image comes back to the display. So the tone decides how much grain shows: little in deep shadows and near white, most in the midtones; pure black and pure white are untouched, nothing is clipped and the average brightness does not move. *Published:* granularity, density curves, frame size. *Assumed:* display contrast (1.5 at mid grey), radius of the dye clouds (not published), how the coarse and fine grain split across tones, amount of colour. This is grain only: no colour, halation or contrast of the film.
+**How it works** — the displayed image is taken back to the density of a film, grain is added there layer by layer, then the image comes back to the display. So the tone decides how much grain shows: little in deep shadows and near white, most in the midtones; pure black and pure white are untouched, nothing is clipped and the average brightness does not move. *Published:* granularity, density curves, frame size. *Assumed:* display contrast (1.5 at mid grey), radius of the dye clouds (not published), how the coarse and fine grain split across tones, amount of colour. This is grain only: no colour, halation or contrast of the film. *Blender Super 35* is the exception: its strength is read, colour by colour, from Blender renders (`nodes/film_grain_blender.csv`). On two real frames, visible strength is within 10 % of Blender, except in the brightest tones (about 20 % less); like Blender's, the grain is entirely new on every frame.
 
 > **Long films in chunks** (VHS Meta Batch…): the frame's content is part of the draw, so chunks do not repeat the same run of grain. Only a perfectly still shot does, once per chunk.
 
-> Film names say which published data were used. This project is not affiliated with Kodak or Fujifilm.
+> Film names say which published data were used. This project is not affiliated with Kodak, Fujifilm or the Blender Foundation.
 
 Needs the V3 node API (`comfy_api.latest`, tested on ComfyUI 0.50.0, CPU); without it the node is skipped and the rest of the pack loads.
 
