@@ -63,4 +63,12 @@ try:
 except Exception as e:  # pragma: no cover
     print(f"[aioli-nodes] Video Compare indisponible : {e}")
 
+# Grain de film (API V3, aucun JS).
+try:
+    from .nodes.film_grain import AioliFilmGrain
+    NODE_CLASS_MAPPINGS["AioliFilmGrain"] = AioliFilmGrain
+    NODE_DISPLAY_NAME_MAPPINGS["AioliFilmGrain"] = "🎥 Aioli Film Grain"
+except Exception as e:  # pragma: no cover
+    print(f"[aioli-nodes] Film Grain indisponible : {e}")
+
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
