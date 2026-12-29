@@ -29,7 +29,7 @@ def corr(a, b):
 
 
 @pytest.mark.parametrize("name,expected", [
-    ("Kodak Vision3 500T", 4.6), ("Kodak Tri-X 400", 8.8), ("Fuji Velvia 100", 2.0), ("Blender Super 35", 2.3)])
+    ("Kodak Vision3 500T", 4.6), ("Kodak Tri-X 400", 8.8), ("Fuji Velvia 100", 2.0), ("Super 35 mm", 2.3)])
 def test_strength_at_mid_grey(name, expected):
     """Force 1 en 3072 de large, gris 110 : valeurs de reference montrees a Victor (2026-12-29)."""
     assert luma(grain_of(name, 110, 3072, 1728)).std().item() == pytest.approx(expected, rel=0.03)
@@ -65,13 +65,13 @@ def test_blender_measures():
     table = np.loadtxt(os.path.join(ROOT, "nodes", "film_grain_blender.csv"), delimiter=",").reshape(9, 9, 9, 6) / 100
     for r, g, b in ((2, 2, 2), (3, 3, 3), (5, 5, 5), (6, 6, 6), (7, 7, 7), (6, 4, 3), (3, 4, 6)):
         x = torch.tensor([levels[r], levels[g], levels[b]]).expand(864, 1536, 3) / 255.0
-        d = grain_frame(x, "Blender Super 35", size=2.0, gen=torch.Generator().manual_seed(3)) - x      # size 2 en 1536 : echelle de la mesure
+        d = grain_frame(x, "Super 35 mm", size=2.0, gen=torch.Generator().manual_seed(3)) - x      # size 2 en 1536 : echelle de la mesure
         want = np.hypot(table[r, g, b, :3], table[r, g, b, 3:]) * 1.075
         assert (d.double() * 255).std((0, 1)).numpy() == pytest.approx(want, rel=0.08)
 
 
 def test_blender_grain_is_almost_grey_and_new_every_frame():
-    a, b = grain_of("Blender Super 35", 110, seed=1), grain_of("Blender Super 35", 110, seed=2)
+    a, b = grain_of("Super 35 mm", 110, seed=1), grain_of("Super 35 mm", 110, seed=2)
     assert 0.90 < corr(a[..., 0], a[..., 1]) < 0.97                                    # mesure dans Blender : 0,94
     assert abs(corr(a, b)) < 0.01                                                      # mesure sur les images 101 et 102 : 0,002
 
@@ -81,7 +81,7 @@ def test_color_keeps_visible_strength(name):
     grey, full = grain_of(name, 110, color=0.0), grain_of(name, 110, color=2.0)
     assert (grey[..., 0] - grey[..., 2]).abs().max().item() < 0.1                  # gris : canaux egaux
     assert (full[..., 0] - full[..., 2]).std().item() > 0.3
-    slack = 0.12 if name == "Blender Super 35" else 0.03                            # Blender : dessins propres a chaque canal, comme l'original
+    slack = 0.12 if name == "Super 35 mm" else 0.03                            # Blender : dessins propres a chaque canal, comme l'original
     assert luma(full).std().item() == pytest.approx(luma(grey).std().item(), rel=slack)
 
 

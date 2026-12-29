@@ -4,7 +4,9 @@ LoadImage de ComfyUI sont remplaces par des doublures minimales. Attrape les
 erreurs de la route (nom manquant, statut faux) sans lancer de serveur.
 """
 
+import asyncio
 import importlib
+import json
 import sys
 import types
 
@@ -28,6 +30,9 @@ def routes(tmp_path, monkeypatch):
             raise ValueError("Invalid file path")
         return str(tmp_path / name)
     fp.get_annotated_filepath = get_annotated_filepath
+    fp.get_input_directory = lambda: str(tmp_path)
+    fp.get_output_directory = lambda: str(tmp_path / "output")
+    fp.get_temp_directory = lambda: str(tmp_path / "temp")
 
     class LoadImage:                      # doublure : meme convention que ComfyUI
         def load_image(self, name):
@@ -103,3 +108,36 @@ def test_route_caps(routes, tmp_path):
     with pytest.raises(routes.PreviewError):
         routes._compute("anim.gif", True, {})
     assert routes._compute("anim.gif", False, {})["regions"]   # sans masque : apercu possible
+
+
+def _post(routes, body):
+    """Appelle la route comme le serveur : (statut, corps JSON)."""
+    class _Request:
+        async def json(self):
+            return body
+    resp = asyncio.run(routes.resolution_plan(_Request()))
+    return resp.status, json.loads(resp.text)
+
+
+def test_route_never_sends_a_disk_path(routes, tmp_path, capsys):
+    """Image illisible : message neutre au navigateur, detail dans la console seulement."""
+    (tmp_path / "broken.png").write_bytes(b"not an image")
+    status, body = _post(routes, {"image": "broken.png", "settings": {}})
+    assert status == 500 and str(tmp_path) not in json.dumps(body) and "console" in body["error"]
+    assert "broken.png" in capsys.readouterr().out
+    status, body = _post(routes, {"image": "rgb.png", "settings": {}})
+    assert status == 200 and str(tmp_path) not in json.dumps(body)
+    status, body = _post(routes, {"image": "absent.png", "settings": {}})
+    assert status == 404 and str(tmp_path) not in json.dumps(body)
+
+
+def test_route_refuses_files_outside_comfyui_folders(routes, tmp_path, monkeypatch):
+    """Meme si ComfyUI (ancienne version) laisse passer un chemin qui sort de ses dossiers."""
+    outside = tmp_path.parent / f"{tmp_path.name}_outside.png"
+    Image.new("RGB", (30, 20)).save(outside)
+    import folder_paths
+    monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda name: str(tmp_path / name))
+    for name in (f"../{outside.name}", str(outside), f"../{tmp_path.name}_absent.png"):
+        status, body = _post(routes, {"image": name, "settings": {}})
+        assert (status, body["error"]) == (400, "image path refused"), name     # present ou non : meme reponse
+    assert _post(routes, {"image": "rgb.png", "settings": {}})[0] == 200

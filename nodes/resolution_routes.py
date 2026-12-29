@@ -12,12 +12,15 @@ Corps JSON : {"image": nom du fichier du LoadImage (ex. "photo.png",
 - Sans masque : seule la taille est lue (en-tete + orientation EXIF), sans
   decoder l'image (JPEG, MPO, WebP, PNG, GIF ; autres formats : LoadImage).
 - Lecture seule, dans les dossiers input / output / temp de ComfyUI
-  (folder_paths refuse les chemins qui en sortent).
+  (chemins qui en sortent refuses par ComfyUI recent, et ici dans tous les cas).
+- Aucun chemin du disque ni texte d'erreur interne n'est renvoye au navigateur :
+  message neutre, detail dans la console.
 """
 
 import asyncio
 import os
 import threading
+import traceback
 from collections import OrderedDict
 
 from aiohttp import web
@@ -83,6 +86,20 @@ def _load_with_mask(name):
     return int(image.shape[2]), int(image.shape[1]), mask
 
 
+def _allowed(path):
+    """Vrai si le fichier est dans input / output / temp. abspath et non realpath : un sous-dossier lie reste permis."""
+    path = os.path.normcase(os.path.abspath(path))
+    for root in (folder_paths.get_input_directory(), folder_paths.get_output_directory(),
+                 folder_paths.get_temp_directory()):
+        root = os.path.normcase(os.path.abspath(root))
+        try:
+            if os.path.commonpath([root, path]) == root:
+                return True
+        except ValueError:                # autre lecteur Windows
+            pass
+    return False
+
+
 def _compute(name, use_mask, raw_settings):
     try:
         s = validate_settings(raw_settings)
@@ -91,6 +108,8 @@ def _compute(name, use_mask, raw_settings):
     try:
         path = folder_paths.get_annotated_filepath(name)
     except ValueError:
+        raise PreviewError("image path refused", 400)
+    if not _allowed(path):
         raise PreviewError("image path refused", 400)
     if not os.path.isfile(path):
         raise PreviewError(f"image not found: {name}", 404)
@@ -147,5 +166,6 @@ async def resolution_plan(request):
         return web.json_response(p)
     except PreviewError as e:
         return web.json_response({"error": str(e)}, status=e.status)
-    except Exception as e:   # le panneau affiche l'erreur au lieu de planter
-        return web.json_response({"error": f"{type(e).__name__}: {e}"}, status=500)
+    except Exception:        # le panneau affiche un message au lieu de planter ; le detail reste ici
+        print(f"[AioliResolutionPanel] preview failed for {name!r}\n{traceback.format_exc()}")
+        return web.json_response({"error": "preview unavailable (details in the ComfyUI console)"}, status=500)

@@ -5,8 +5,8 @@ Principe, "negatif virtuel" : l'image affichee est ramenee a la densite d'une
 pellicule, le grain est ajoute la, couche par couche, puis on revient a
 l'affichage. Le grain ne se pose pas sur l'image : il la module.
   - force selon le ton : granularite publiee par le fabricant (rms, ouverture
-    ronde de 48 um), voir FILMS. Une exception : "Blender Super 35", relevee
-    couleur par couleur sur le grain natif de Blender ;
+    ronde de 48 um), voir FILMS. Une exception : "Super 35 mm", releve couleur
+    par couleur sur le grain natif de Blender (reglage du meme nom) ;
   - taille : en micrometres sur la pellicule. Le bruit est tire par pixel avec
     la variance que la pellicule a sur la surface de ce pixel, puis flou de
     somme 1 : meme aspect quelle que soit la definition, sans correction ;
@@ -208,7 +208,7 @@ FILMS = {
     "Kodak Vision3 500T": _vision3_500t,
     "Kodak Tri-X 400": _tri_x_400,
     "Fuji Velvia 100": _velvia_100,
-    "Blender Super 35": _blender_super35,
+    "Super 35 mm": _blender_super35,
 }
 
 

@@ -27,9 +27,9 @@ class AioliFilmGrain(io.ComfyNode):
                 io.Combo.Input("film", options=list(FILMS),
                                tooltip="Vision3 500T: cinema negative, Super 35. Tri-X 400: black-and-white grain "
                                        "(the image keeps its colours). Velvia 100: very fine slide film. "
-                                       "Blender Super 35: matches Blender's own Film Grain (Super 35 mm, 0.6)."),
+                                       "Super 35 mm: same grain as Blender's Film Grain preset of that name."),
                 io.Float.Input("strength", default=1.0, min=0.0, max=3.0, step=0.05,
-                               tooltip="0 = untouched. 1 = the real film (Blender Super 35: same grain as Blender). "
+                               tooltip="0 = untouched. 1 = the real film (Super 35 mm: same as Blender at 0.6). "
                                        "Grain looks stronger in motion: try 0.5 for a calmer video."),
                 io.Float.Input("size", default=1.0, min=0.3, max=5.0, step=0.05,
                                tooltip="1 = the film's own format. 2 on Vision3 = Super 16. "

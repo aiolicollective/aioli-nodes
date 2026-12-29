@@ -1,6 +1,6 @@
 [project]
 name = "aioli-nodes"
-version = "1.9.0"
+version = "1.9.1"
 description = "Custom nodes for ComfyUI — Ratio Outpaint Calc, Aioli Mask BBox, Inpaint Color Fix, BBox Multiple Assembler, Regional Mask Conditioning, Region Mask List, Mask Split Regions, Region Preview, Resolution Panel, Video Compare, Film Grain"
 license = { file = "LICENSE" }
 
